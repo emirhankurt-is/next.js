@@ -1,3 +1,6 @@
+@charset "UTF-8";
+
 .page {
   font-size: 100px;
+  color: blue;
 }

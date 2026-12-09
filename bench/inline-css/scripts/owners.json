@@ -1,0 +1,72 @@
+{
+  "globals": {
+    "file": "app/globals.css",
+    "isModule": false,
+    "checkColor": "rgb(13, 193, 17)"
+  },
+  "order": {
+    "file": "app/(shop)/products/order.css",
+    "isModule": false,
+    "checkColor": "rgb(26, 186, 34)"
+  },
+  "home": {
+    "file": "app/home.module.css",
+    "isModule": true,
+    "checkColor": "rgb(39, 179, 51)"
+  },
+  "shop": {
+    "file": "app/(shop)/shop.module.css",
+    "isModule": true,
+    "checkColor": "rgb(52, 172, 68)"
+  },
+  "products": {
+    "file": "app/(shop)/products/products.module.css",
+    "isModule": true,
+    "checkColor": "rgb(65, 165, 85)"
+  },
+  "product": {
+    "file": "app/(shop)/products/[id]/product.module.css",
+    "isModule": true,
+    "checkColor": "rgb(78, 158, 102)"
+  },
+  "loading": {
+    "file": "app/(shop)/products/[id]/loading.module.css",
+    "isModule": true,
+    "checkColor": "rgb(91, 151, 119)"
+  },
+  "error": {
+    "file": "app/(shop)/products/[id]/error.module.css",
+    "isModule": true,
+    "checkColor": "rgb(104, 144, 136)"
+  },
+  "blog": {
+    "file": "app/blog/blog.module.css",
+    "isModule": true,
+    "checkColor": "rgb(117, 137, 153)"
+  },
+  "about": {
+    "file": "app/about/about.module.css",
+    "isModule": true,
+    "checkColor": "rgb(130, 130, 170)"
+  },
+  "card": {
+    "file": "components/card.module.css",
+    "isModule": true,
+    "checkColor": "rgb(143, 123, 187)"
+  },
+  "counter": {
+    "file": "components/counter.module.css",
+    "isModule": true,
+    "checkColor": "rgb(156, 116, 204)"
+  },
+  "reviews": {
+    "file": "components/reviews.module.css",
+    "isModule": true,
+    "checkColor": "rgb(169, 109, 221)"
+  },
+  "chart": {
+    "file": "components/chart.module.css",
+    "isModule": true,
+    "checkColor": "rgb(182, 102, 238)"
+  }
+}

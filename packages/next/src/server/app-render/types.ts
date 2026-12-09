@@ -128,6 +128,8 @@ export interface RenderOptsPartial {
   buildId: string
   basePath: string
   trailingSlash: boolean
+  /** Build output directory (used to read inline CSS rule indexes). */
+  distDir?: string
   clientReferenceManifest?: DeepReadonly<ClientReferenceManifest>
   supportsDynamicResponse: boolean
   runtime?: ServerRuntime

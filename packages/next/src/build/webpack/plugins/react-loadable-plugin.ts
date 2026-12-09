@@ -24,6 +24,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWAR
 import { webpack, sources } from 'next/dist/compiled/webpack/webpack'
 
 import path from 'path'
+import type { ReactLoadableManifest } from '../../../server/load-components'
+import { WEBPACK_LAYERS } from '../../../lib/constants'
+import { prepareInlinedCss } from './flight-manifest-plugin'
 
 function getModuleId(compilation: any, module: any): string | number {
   return compilation.chunkGraph.getModuleId(module)
@@ -54,12 +57,13 @@ function buildManifest(
   _compiler: webpack.Compiler,
   compilation: webpack.Compilation,
   projectSrcDir: string | undefined,
-  dev: boolean
-) {
+  dev: boolean,
+  appModulesWithCss: Set<string>
+): ReactLoadableManifest {
   if (!projectSrcDir) {
     return {}
   }
-  let manifest: { [k: string]: { id: string | number; files: string[] } } = {}
+  let manifest: ReactLoadableManifest = {}
 
   // This is allowed:
   // import("./module"); <- ImportDependency
@@ -131,6 +135,9 @@ function buildManifest(
         // add the id and files to the manifest
         const id = dev ? key : getModuleId(compilation, module)
         manifest[key] = { id, files: Array.from(files) }
+        if (originModule.layer === WEBPACK_LAYERS.appPagesBrowser) {
+          appModulesWithCss.add(key)
+        }
       }
     }
   }
@@ -151,6 +158,7 @@ export class ReactLoadablePlugin {
   private pagesOrAppDir: string | undefined
   private runtimeAsset?: string
   private dev: boolean
+  private inlineCss: boolean
 
   constructor(opts: {
     filename: string
@@ -158,27 +166,28 @@ export class ReactLoadablePlugin {
     appDir?: string
     runtimeAsset?: string
     dev: boolean
+    inlineCss?: boolean
   }) {
     this.filename = opts.filename
     this.pagesOrAppDir = opts.pagesDir || opts.appDir
     this.runtimeAsset = opts.runtimeAsset
     this.dev = opts.dev
+    this.inlineCss = !!opts.inlineCss && !opts.dev
   }
 
   createAssets(compiler: any, compilation: any, assets: any) {
     const projectSrcDir = this.pagesOrAppDir
       ? path.dirname(this.pagesOrAppDir)
       : undefined
+    const appModules = new Set<string>()
     const manifest = buildManifest(
       compiler,
       compilation,
       projectSrcDir,
-      this.dev
+      this.dev,
+      appModules
     )
 
-    assets[this.filename] = new sources.RawSource(
-      JSON.stringify(manifest, null, 2)
-    )
     if (this.runtimeAsset) {
       assets[this.runtimeAsset] = new sources.RawSource(
         `self.__REACT_LOADABLE_MANIFEST=${JSON.stringify(
@@ -186,6 +195,26 @@ export class ReactLoadablePlugin {
         )}`
       )
     }
+    if (this.inlineCss) {
+      const cssByFile = new Map<string, string>()
+      for (const key of appModules) {
+        const entry = manifest[key]
+        for (const path of entry.files) {
+          if (!path.endsWith('.css')) continue
+          const asset = compilation.getAsset(path)
+          if (!asset) continue
+          let css = cssByFile.get(path)
+          if (css === undefined) {
+            css = prepareInlinedCss(asset.source.source().toString())
+            cssByFile.set(path, css)
+          }
+          ;(entry.css ||= {})[path] = css
+        }
+      }
+    }
+    assets[this.filename] = new sources.RawSource(
+      JSON.stringify(manifest, null, 2)
+    )
     return assets
   }
 
@@ -194,7 +223,9 @@ export class ReactLoadablePlugin {
       compilation.hooks.processAssets.tap(
         {
           name: 'ReactLoadableManifest',
-          stage: webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONS,
+          stage: this.inlineCss
+            ? webpack.Compilation.PROCESS_ASSETS_STAGE_OPTIMIZE_HASH
+            : webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONS,
         },
         (assets: any) => {
           this.createAssets(compiler, compilation, assets)

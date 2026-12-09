@@ -220,6 +220,10 @@ export interface ExperimentalConfig {
    * between CSS files to keep ordering of them.
    * An alternative is 'strict', which will try to keep correct ordering as
    * much as possible, even when this leads to many requests.
+   *
+   * When `inlineCss` is enabled and this option is not set, an exact mode is
+   * used instead: CSS modules are only merged when they are needed by exactly
+   * the same routes, so no route inlines CSS it does not import.
    */
   cssChunking?: 'strict' | 'loose'
   /**
@@ -449,6 +453,24 @@ export interface ExperimentalConfig {
   /**
    * Render <style> tags inline in the HTML for imported CSS assets.
    * Supports app-router in production mode only.
+   *
+   * The CSS text is written into the HTML once; the RSC payload (inlined
+   * flight data, `.rsc` files, client navigations) only references the
+   * stylesheet, and the browser loads it with a <link> when it is not in the
+   * document yet. Also switches CSS chunking to an exact, per-route mode unless
+   * `cssChunking` is set.
+   *
+   * Zero-config reductions (production):
+   * - Only the rules that can match a class of the rendered document are
+   *   inlined (rules that do not depend on a class are always kept, and so
+   *   are stylesheets under 4 kB). The browser loads the stylesheet itself
+   *   after hydration, so class names that only appear at runtime are styled
+   *   once JavaScript runs (`NEXT_INLINE_CSS_RENDERED_SUBSET=0` disables it
+   *   and inlines whole files). The document is complete before it is sent,
+   *   so a dynamically rendered page is not streamed.
+   * - CSS module rules whose classes no code reads are removed
+   *   (`NEXT_INLINE_CSS_PRUNE_MODULES=0` disables it).
+   * A report is written to `<distDir>/inline-css-report.json`.
    */
   inlineCss?: boolean
 }

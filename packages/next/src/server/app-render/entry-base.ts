@@ -19,6 +19,7 @@ import {
 } from '../../client/components/search-params'
 import * as serverHooks from '../../client/components/hooks-server-context'
 import { NotFoundBoundary } from '../../client/components/not-found-boundary'
+import { InlinedStylesheet } from '../../client/components/inlined-stylesheet'
 import { patchFetch as _patchFetch } from '../lib/patch-fetch'
 // not being used but needs to be included in the client manifest for /_not-found
 import '../../client/components/error-boundary'
@@ -54,5 +55,6 @@ export {
   taintObjectReference,
   ClientPageRoot,
   NotFoundBoundary,
+  InlinedStylesheet,
   patchFetch,
 }

@@ -35,6 +35,8 @@ import type { DeepReadonly } from '../shared/lib/deep-readonly'
 export type ManifestItem = {
   id: number | string
   files: string[]
+  /** CSS for App Router dynamic components, used only in SSR. */
+  css?: Record<string, string>
 }
 
 export type ReactLoadableManifest = { [moduleId: string]: ManifestItem }

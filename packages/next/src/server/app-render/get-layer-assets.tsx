@@ -4,7 +4,10 @@ import { getPreloadableFonts } from './get-preloadable-fonts'
 import type { AppRenderContext } from './app-render'
 import { getAssetQueryString } from './get-asset-query-string'
 import { encodeURIPath } from '../../shared/lib/encode-uri-path'
-import { renderCssResource } from './render-css-resource'
+import {
+  renderCssResource,
+  renderNavigationStylesheets,
+} from './render-css-resource'
 
 export function getLayerAssets({
   ctx,
@@ -12,13 +15,21 @@ export function getLayerAssets({
   injectedCSS: injectedCSSWithCurrentLayout,
   injectedJS: injectedJSWithCurrentLayout,
   injectedFontPreloadTags: injectedFontPreloadTagsWithCurrentLayout,
+  isPage,
 }: {
+  isPage?: boolean
   layoutOrPagePath: string | undefined
   injectedCSS: Set<string>
   injectedJS: Set<string>
   injectedFontPreloadTags: Set<string>
   ctx: AppRenderContext
 }): React.ReactNode {
+  // Collected before this layer adds its own files: the ones of the ancestor
+  // layouts.
+  const navigationStylesheets = isPage
+    ? renderNavigationStylesheets(injectedCSSWithCurrentLayout, ctx)
+    : []
+
   const { styles: styleTags, scripts: scriptTags } = layoutOrPagePath
     ? getLinkAndScriptTags(
         ctx.clientReferenceManifest,
@@ -58,7 +69,10 @@ export function getLayerAssets({
     }
   }
 
-  const styles = renderCssResource(styleTags, ctx, true)
+  const styles = [
+    ...renderCssResource(styleTags, ctx, true),
+    ...navigationStylesheets,
+  ]
 
   const scripts = scriptTags
     ? scriptTags.map((href, index) => {

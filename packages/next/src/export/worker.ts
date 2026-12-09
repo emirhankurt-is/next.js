@@ -269,6 +269,8 @@ async function exportPageImpl(
       optimizeCss,
       disableOptimizedLoading,
       fontManifest: optimizeFonts ? requireFontManifest(distDir) : undefined,
+      // Used to read build-time CSS indexes (experimental.inlineCss).
+      distDir,
       locale,
       supportsDynamicResponse: false,
       originalPathname: page,

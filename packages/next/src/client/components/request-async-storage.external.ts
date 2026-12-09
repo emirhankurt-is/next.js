@@ -16,9 +16,14 @@ export interface RequestStore {
   readonly mutableCookies: ResponseCookies
   readonly draftMode: DraftModeProvider
   readonly reactLoadableManifest: DeepReadonly<
-    Record<string, { files: string[] }>
+    Record<string, { files: string[]; css?: Record<string, string> }>
   >
   readonly assetPrefix: string
+  /**
+   * `experimental.inlineCss`: CSS text by manifest path (`static/css/x.css`),
+   * read by `InlinedStylesheet` during SSR. Built once per manifest.
+   */
+  readonly inlinedCss?: ReadonlyMap<string, string>
 }
 
 export type RequestAsyncStorage = AsyncLocalStorage<RequestStore>

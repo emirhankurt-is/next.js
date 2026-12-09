@@ -25,11 +25,17 @@ import {
   getModuleReferencesInOrder,
 } from '../utils'
 import type { ChunkGroup } from 'webpack'
+import { cssModulesPruneReports } from './inline-css/css-modules-prune-plugin'
+import { buildCssRuleIndex } from './inline-css/css-rule-index'
+import { getCssRuleIndexClasses } from '../../../shared/lib/inline-css-rules'
+import type { CssRuleIndex } from '../../../shared/lib/inline-css-rules'
 
 interface Options {
   dev: boolean
   appDir: string
   experimentalInlineCss: boolean
+  /** Emit `inline-css-report.json` (production, inlineCss). */
+  inlineCssReport?: boolean
 }
 
 /**
@@ -70,17 +76,57 @@ export interface ManifestNode {
   }
 }
 
+/**
+ * Prepares an emitted CSS asset for `experimental.inlineCss`.
+ *
+ * The asset is read at PROCESS_ASSETS_STAGE_OPTIMIZE_HASH, i.e. after
+ * CssMinimizerPlugin (PROCESS_ASSETS_STAGE_OPTIMIZE_SIZE), so it is already
+ * minified; it is not minified a second time here. The build makes these
+ * adjustments before the text is inlined or joined to other stylesheets:
+ * - a leading UTF-8 charset marker is dropped since the text is already UTF-8;
+ * - a trailing `sourceMappingURL` annotation is dropped, since it would be
+ *   resolved relative to the HTML document instead of the CSS file;
+ * - `</style` is escaped as `<\/style` because the text is written raw into a
+ *   `<style>` element. It can only legally occur inside CSS strings/URLs, where
+ *   `\/` is an escape for `/`, so the CSS meaning is unchanged.
+ */
+export function prepareInlinedCss(css: string): string {
+  return css
+    .replace(/^@charset "UTF-8";/i, '')
+    .replace(/\s*\/\*# sourceMappingURL=[^*]*\*\/\s*$/, '')
+    .replace(/<\/(style)/gi, '<\\/$1')
+}
+
+/**
+ * A smaller stylesheet is always inlined whole. The browser has to request a
+ * filtered stylesheet after hydration, which costs more than leaving a few
+ * rules out of such a file saves.
+ */
+const MIN_FILTERED_CSS_SIZE = 4096
+
 export type CssResource = InlinedCssFile | UninlinedCssFile
 
 interface InlinedCssFile {
   path: string
   inlined: true
   content: string
+  /**
+   * React precedence group. Every inlined file has its own, so it is one
+   * <style> element in the document and its stylesheet, when the browser
+   * loads it later, lands directly behind it (keeps the cascade order).
+   */
+  precedence?: string
+  /**
+   * A rule index exists (`server/inline-css-rules.json`): the server inlines
+   * only the rules that can match the rendered document.
+   */
+  subsettable?: boolean
 }
 
 interface UninlinedCssFile {
   path: string
   inlined: false
+  precedence?: string
 }
 
 export type ClientReferenceManifest = {
@@ -194,12 +240,15 @@ export class ClientReferenceManifestPlugin {
   appDir: Options['appDir']
   appDirBase: string
   experimentalInlineCss: Options['experimentalInlineCss']
+  inlineCssReport: boolean
 
   constructor(options: Options) {
     this.dev = options.dev
     this.appDir = options.appDir
     this.appDirBase = path.dirname(this.appDir) + path.sep
     this.experimentalInlineCss = options.experimentalInlineCss
+    this.inlineCssReport =
+      !!options.inlineCssReport && options.experimentalInlineCss && !options.dev
   }
 
   apply(compiler: webpack.Compiler) {
@@ -251,6 +300,36 @@ export class ClientReferenceManifestPlugin {
     }
     const prefix = compilation.outputOptions.publicPath || ''
 
+    // `experimental.inlineCss`: one resource per CSS file, shared by every
+    // manifest that refers to it, and a rule index of the file for the server.
+    const cssIndexes = new Map<string, CssRuleIndex>()
+    const inlinedCssFiles = new Map<string, InlinedCssFile>()
+    const getInlinedCssFile = (file: string): InlinedCssFile => {
+      let resource = inlinedCssFiles.get(file)
+      if (!resource) {
+        const source = compilation.assets[file].source()
+        const content = prepareInlinedCss(
+          typeof source === 'string' ? source : source.toString()
+        )
+        const index =
+          content.length >= MIN_FILTERED_CSS_SIZE
+            ? buildCssRuleIndex(content)
+            : undefined
+        // Without a class-dependent rule there is nothing to leave out.
+        const subsettable = !!index && getCssRuleIndexClasses(index).length > 0
+        if (subsettable) cssIndexes.set(file, index!)
+        resource = {
+          inlined: true,
+          path: file,
+          content,
+          precedence: `next_${file}`,
+          ...(subsettable ? { subsettable: true } : {}),
+        }
+        inlinedCssFiles.set(file, resource)
+      }
+      return resource
+    }
+
     // We want to omit any files that will always be loaded on any App Router page
     // because they will already be loaded by the main entrypoint.
     const rootMainFiles: Set<string> = new Set()
@@ -293,19 +372,14 @@ export class ClientReferenceManifestPlugin {
       manifest.entryCSSFiles[chunkEntryName] = entrypoint
         .getFiles()
         .filter((f) => !f.startsWith('static/css/pages/') && f.endsWith('.css'))
-        .map((file) => {
-          const source = compilation.assets[file].source()
+        .map((file): CssResource => {
           if (
             this.experimentalInlineCss &&
             // Inline CSS currently does not work properly with HMR, so we only
             // inline CSS in production.
             !this.dev
           ) {
-            return {
-              inlined: true,
-              path: file,
-              content: typeof source === 'string' ? source : source.toString(),
-            }
+            return getInlinedCssFile(file)
           }
           return {
             inlined: false,
@@ -536,6 +610,36 @@ export class ClientReferenceManifestPlugin {
           pagePath.slice('app'.length)
         )}]=${json}`
       ) as unknown as webpack.sources.RawSource
+    }
+
+    if (cssIndexes.size) {
+      compilation.emitAsset(
+        'server/inline-css-rules.json',
+        new sources.RawSource(
+          JSON.stringify(Object.fromEntries(cssIndexes))
+        ) as any
+      )
+    }
+
+    if (this.inlineCssReport) {
+      compilation.emitAsset(
+        'inline-css-report.json',
+        new sources.RawSource(
+          JSON.stringify(
+            {
+              cssModules: cssModulesPruneReports.get(compilation) || null,
+              stylesheets: [...inlinedCssFiles.values()].map((resource) => ({
+                path: resource.path,
+                bytes: Buffer.byteLength(resource.content),
+                // false: the file is always inlined whole
+                filtered: !!resource.subsettable,
+              })),
+            },
+            null,
+            2
+          )
+        ) as any
+      )
     }
 
     pluginState.ASYNC_CLIENT_MODULES = {}

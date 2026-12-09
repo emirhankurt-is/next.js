@@ -2476,6 +2476,19 @@ export default async function build(
         })
       )
 
+      const inlineCssRules = path.join(
+        SERVER_DIRECTORY,
+        'inline-css-rules.json'
+      )
+      if (
+        config.experimental.inlineCss &&
+        existsSync(path.join(distDir, inlineCssRules))
+      ) {
+        requiredServerFilesManifest.files.push(
+          path.join(config.distDir, inlineCssRules)
+        )
+      }
+
       await writeRequiredServerFilesManifest(
         distDir,
         requiredServerFilesManifest

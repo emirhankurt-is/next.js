@@ -3,6 +3,7 @@ import ReactRefreshWebpackPlugin from 'next/dist/compiled/@next/react-refresh-ut
 import { yellow, bold } from '../lib/picocolors'
 import crypto from 'crypto'
 import { webpack } from 'next/dist/compiled/webpack/webpack'
+import fs from 'fs'
 import path from 'path'
 
 import { escapeStringRegexp } from '../shared/lib/escape-regexp'
@@ -84,6 +85,10 @@ import {
 } from './create-compiler-aliases'
 import { hasCustomExportOutput } from '../export/utils'
 import { CssChunkingPlugin } from './webpack/plugins/css-chunking-plugin'
+import {
+  CssModuleUsagePlugin,
+  CssModulesPrunePlugin,
+} from './webpack/plugins/inline-css/css-modules-prune-plugin'
 
 type ExcludesFalse = <T>(x: T | false) => x is T
 type ClientEntries = {
@@ -279,6 +284,41 @@ export function hasExternalOtelApiPackage(): boolean {
 
 const UNSAFE_CACHE_REGEX = /[\\/]pages[\\/][^\\/]+(?:$|\?|#)/
 
+let nextDistFingerprint: string | undefined
+
+/** Hash of the names and sizes of all files of the installed `next/dist`. */
+function getNextDistFingerprint(): string {
+  if (nextDistFingerprint !== undefined) return nextDistFingerprint
+  const hash = crypto.createHash('sha1')
+  const distDir = path.join(__dirname, '..')
+  const walk = (dir: string) => {
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        walk(fullPath)
+      } else if (entry.isFile()) {
+        try {
+          hash.update(
+            `${path.relative(distDir, fullPath)}:${
+              fs.statSync(fullPath).size
+            }\n`
+          )
+        } catch {}
+      }
+    }
+  }
+  walk(distDir)
+  nextDistFingerprint = hash.digest('hex').slice(0, 16)
+  return nextDistFingerprint
+}
+
 export default async function getBaseWebpackConfig(
   dir: string,
   {
@@ -342,6 +382,12 @@ export default async function getBaseWebpackConfig(
 
   // If the current compilation is aimed at server-side code instead of client-side code.
   const isNodeOrEdgeCompilation = isNodeServer || isEdgeServer
+
+  // Build-time CSS optimization for `experimental.inlineCss` (production).
+  // It can be switched off with an environment variable for debugging.
+  const inlineCssOptimizations = !dev && !!config.experimental.inlineCss
+  const pruneCssModules =
+    inlineCssOptimizations && process.env.NEXT_INLINE_CSS_PRUNE_MODULES !== '0'
 
   const hasRewrites =
     rewrites.beforeFiles.length > 0 ||
@@ -1758,6 +1804,7 @@ export default async function getBaseWebpackConfig(
           appDir,
           runtimeAsset: `server/${MIDDLEWARE_REACT_LOADABLE_MANIFEST}.js`,
           dev,
+          inlineCss: config.experimental.inlineCss,
         }),
       (isClient || isEdgeServer) && new DropClientPage(),
       config.outputFileTracing &&
@@ -1873,6 +1920,7 @@ export default async function getBaseWebpackConfig(
               dev,
               appDir,
               experimentalInlineCss: !!config.experimental.inlineCss,
+              inlineCssReport: inlineCssOptimizations,
             })
           : new FlightClientEntryPlugin({
               appDir,
@@ -1880,6 +1928,10 @@ export default async function getBaseWebpackConfig(
               isEdgeServer,
               encryptionKey,
             })),
+      pruneCssModules && new CssModuleUsagePlugin(compilerType),
+      pruneCssModules &&
+        isClient &&
+        new CssModulesPrunePlugin({ projectDir: dir }),
       hasAppDir &&
         !isClient &&
         new NextTypesPlugin({
@@ -1903,7 +1955,16 @@ export default async function getBaseWebpackConfig(
         }),
       !dev &&
         isClient &&
-        new CssChunkingPlugin(config.experimental.cssChunking === 'strict'),
+        new CssChunkingPlugin(
+          config.experimental.cssChunking
+            ? config.experimental.cssChunking
+            : // With inlined CSS every chunk byte ends up in the HTML, so only
+            // merge CSS that is needed by exactly the same routes.
+            config.experimental.inlineCss
+            ? 'exact'
+            : 'loose',
+          { projectDir: dir }
+        ),
       !dev &&
         isClient &&
         new (require('./webpack/plugins/telemetry-plugin').TelemetryPlugin)(
@@ -2086,7 +2147,13 @@ export default async function getBaseWebpackConfig(
     //  - Next.js location on disk (some loaders use absolute paths and some resolve options depend on absolute paths)
     //  - Next.js version
     //  - next.config.js keys that affect compilation
-    version: `${__dirname}|${process.env.__NEXT_VERSION}|${configVars}`,
+    //  - a fingerprint of the installed Next.js files: `node_modules` are
+    //    "managed paths" whose modules webpack only re-validates when the
+    //    package version changes, so a rebuilt package with the same version
+    //    (e.g. a patched/vendored Next.js) would otherwise keep old modules.
+    version: `${__dirname}|${
+      process.env.__NEXT_VERSION
+    }|${getNextDistFingerprint()}|${configVars}`,
     cacheDirectory: path.join(distDir, 'cache', 'webpack'),
     // For production builds, it's more efficient to compress all cache files together instead of compression each one individually.
     // So we disable compression here and allow the build runner to take care of compressing the cache as a whole.

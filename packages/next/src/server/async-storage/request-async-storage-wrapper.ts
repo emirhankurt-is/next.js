@@ -20,6 +20,7 @@ import {
 import { ResponseCookies, RequestCookies } from '../web/spec-extension/cookies'
 import { DraftModeProvider } from './draft-mode-provider'
 import { splitCookiesString } from '../web/utils'
+import { getInlinedCssLookup } from '../app-render/inlined-css-lookup'
 
 function getHeaders(headers: Headers | IncomingHttpHeaders): ReadonlyHeaders {
   const cleaned = HeadersAdapter.from(headers)
@@ -166,6 +167,9 @@ export const RequestAsyncStorageWrapper: AsyncStorageWrapper<
       },
       reactLoadableManifest: renderOpts?.reactLoadableManifest || {},
       assetPrefix: renderOpts?.assetPrefix || '',
+      get inlinedCss() {
+        return getInlinedCssLookup(renderOpts?.clientReferenceManifest)
+      },
     }
 
     return storage.run(store, callback, store)

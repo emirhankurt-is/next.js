@@ -106,6 +106,7 @@ async function createComponentTreeInternal({
   const layerAssets = getLayerAssets({
     ctx,
     layoutOrPagePath,
+    isPage: typeof page !== 'undefined',
     injectedCSS: injectedCSSWithCurrentLayout,
     injectedJS: injectedJSWithCurrentLayout,
     injectedFontPreloadTags: injectedFontPreloadTagsWithCurrentLayout,

@@ -32,7 +32,10 @@ import {
   continueStaticPrerender,
   continueDynamicHTMLResume,
   continueDynamicDataResume,
+  streamFromString,
+  streamToString,
 } from '../stream-utils/node-web-streams-helper'
+import { filterRenderedCss, hasSubsettableCss } from './rendered-css-subset'
 import { canSegmentBeOverridden } from '../../client/components/match-segments'
 import { stripInternalQueries } from '../internal-utils'
 import {
@@ -886,6 +889,35 @@ async function renderToHTMLOrFlightImpl(
     return generateFlight(ctx)
   }
 
+  const cssDistDir =
+    renderOpts.experimental.inlineCss &&
+    !renderOpts.experimental.ppr &&
+    process.env.NEXT_RUNTIME !== 'edge' &&
+    process.env.NEXT_INLINE_CSS_RENDERED_SUBSET !== '0' &&
+    hasSubsettableCss(clientReferenceManifest)
+      ? renderOpts.distDir
+      : undefined
+
+  async function filterDocumentCss(response: RenderResultResponse) {
+    if (!cssDistDir || !clientReferenceManifest || response === null) {
+      return response
+    }
+    // The head depends on classes anywhere in the document, including later
+    // Suspense boundaries. Consume the existing render once before flushing.
+    const html =
+      typeof response === 'string'
+        ? response
+        : await streamToString(
+            Array.isArray(response) ? chainStreams(...response) : response
+          )
+    const filtered = filterRenderedCss(
+      clientReferenceManifest,
+      cssDistDir,
+      html
+    )
+    return isStaticGeneration ? filtered : streamFromString(filtered)
+  }
+
   // Create the resolver that can get the flight payload when it's ready or
   // throw the error if it occurred. If we are not generating static HTML, we
   // don't need to generate the flight payload because it's a dynamic request
@@ -1390,7 +1422,9 @@ async function renderToHTMLOrFlightImpl(
         formState,
       })
 
-      return new RenderResult(response.stream, { metadata })
+      return new RenderResult(await filterDocumentCss(response.stream), {
+        metadata,
+      })
     } else if (actionRequestResult.type === 'done') {
       if (actionRequestResult.result) {
         actionRequestResult.result.assignMetadata(metadata)
@@ -1442,7 +1476,10 @@ async function renderToHTMLOrFlightImpl(
   }
 
   // Create the new render result for the response.
-  const result = new RenderResult(response.stream, options)
+  const result = new RenderResult(
+    await filterDocumentCss(response.stream),
+    options
+  )
 
   // If we aren't performing static generation, we can return the result now.
   if (!isStaticGeneration) {

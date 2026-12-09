@@ -1,4 +1,6 @@
 import type { Chunk, Compiler, Module } from 'webpack'
+import postcss from 'postcss'
+import { getCssKind } from './inline-css/shared'
 
 const PLUGIN_NAME = 'CssChunkingPlugin'
 
@@ -15,6 +17,37 @@ function isGlobalCss(module: Module) {
   return !/\.module\.(css|scss|sass)$/.test(module.nameForCondition() || '')
 }
 
+function canJoinOversizedGlobal(module: Module) {
+  const { content } = module as Module & { content?: Buffer }
+  if (!Buffer.isBuffer(content)) return false
+  try {
+    let mergeable = true
+    postcss.parse(content.toString()).walkAtRules((rule) => {
+      if (/^(charset|import|namespace|font-face)$|\\/i.test(rule.name)) {
+        mergeable = false
+        return false
+      }
+    })
+    return mergeable
+  } catch {
+    return false
+  }
+}
+
+/**
+ * - `loose` / `strict`: merge CSS modules into fewer, larger chunks to reduce
+ *   the number of stylesheet requests. A merged chunk is attached to every
+ *   chunk that needed any of its modules, so routes can receive CSS of other
+ *   routes.
+ * - `exact`: used with `experimental.inlineCss`. Modules are only merged
+ *   when they are needed by exactly the same set of chunks and are adjacent in
+ *   all of them, so no chunk receives CSS it did not import and the order is
+ *   kept. Project global CSS, project CSS modules and CSS of dependencies are
+ *   also kept in separate chunks, so the inline CSS optimizations can treat
+ *   every emitted file as one kind.
+ */
+export type CssChunkingMode = 'loose' | 'strict' | 'exact'
+
 type ChunkState = {
   chunk: Chunk
   modules: Module[]
@@ -24,12 +57,26 @@ type ChunkState = {
 
 export class CssChunkingPlugin {
   private strict: boolean
-  constructor(strict: boolean) {
-    this.strict = strict
+  private exact: boolean
+  private projectDir: string
+  constructor(
+    mode: CssChunkingMode | boolean,
+    options: { projectDir?: string } = {}
+  ) {
+    this.projectDir = options.projectDir || process.cwd()
+    // `boolean` is accepted for backwards compatibility (`true` = strict).
+    const resolvedMode: CssChunkingMode =
+      typeof mode === 'boolean' ? (mode ? 'strict' : 'loose') : mode
+    this.exact = resolvedMode === 'exact'
+    this.strict = resolvedMode !== 'loose'
   }
 
   public apply(compiler: Compiler) {
     const strict = this.strict
+    const exact = this.exact
+    const projectDir = this.projectDir
+    const kindOf = (module: Module) =>
+      getCssKind(module.nameForCondition() || undefined, projectDir)
     const summary = !!process.env.CSS_CHUNKING_SUMMARY
     compiler.hooks.thisCompilation.tap(PLUGIN_NAME, (compilation) => {
       let once = false
@@ -131,6 +178,8 @@ export class CssChunkingPlugin {
           for (const startModule of remainingModules) {
             let globalCssMode = isGlobalCss(startModule)
 
+            const startKind = exact ? kindOf(startModule) : undefined
+
             // The current position of processing in all selected chunks
             let allChunkStates = new Map(chunkStatesByModule.get(startModule)!)
 
@@ -139,6 +188,14 @@ export class CssChunkingPlugin {
 
             // The current size of the new chunk
             let currentSize = startModule.size()
+            // An oversized global module already needs its own chunk. A small
+            // adjacent global module may share it without adding a request.
+            const sizeLimit =
+              startKind === 'global' &&
+              currentSize > MAX_CSS_CHUNK_SIZE &&
+              canJoinOversizedGlobal(startModule)
+                ? currentSize + MIN_CSS_CHUNK_SIZE
+                : MAX_CSS_CHUNK_SIZE
 
             // A pool of potential modules where the next module is selected from.
             // It's filled from the next module of the selected modules in every chunk.
@@ -195,11 +252,27 @@ export class CssChunkingPlugin {
                 size,
                 nextChunkStates,
               ] of orderedPotentialNextModules) {
-                if (currentSize + size > MAX_CSS_CHUNK_SIZE) {
-                  // Chunk would be too large
+                if (
+                  currentSize + size > sizeLimit ||
+                  (sizeLimit > MAX_CSS_CHUNK_SIZE &&
+                    !canJoinOversizedGlobal(nextModule))
+                ) {
                   continue
                 }
-                if (!strict) {
+                if (exact) {
+                  // Only merge modules that are required by exactly the same
+                  // chunks and directly follow the current module in each of
+                  // them. This keeps the order and never adds CSS to a chunk
+                  // that did not import it.
+                  if (nextChunkStates.size !== allChunkStates.size) continue
+                  if (kindOf(nextModule) !== startKind) continue
+                  for (const [chunkState, i] of nextChunkStates) {
+                    const prevState = allChunkStates.get(chunkState)
+                    if (prevState === undefined || prevState + 1 !== i) {
+                      continue loop
+                    }
+                  }
+                } else if (!strict) {
                   // In loose mode we only check if the dependencies are not violated
                   const dependent = allDependents.get(nextModule)
                   if (dependent) {
