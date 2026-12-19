@@ -17,6 +17,7 @@ import { trackDynamicFetch } from '../app-render/dynamic-rendering'
 import type { FetchMetric } from '../base-http'
 import { createDedupeFetch } from './dedupe-fetch'
 import { cloneResponse } from './clone-response'
+import { readCachedFetchBody } from './incremental-cache/cached-fetch-body'
 
 const isEdgeRuntime = process.env.NEXT_RUNTIME === 'edge'
 
@@ -560,7 +561,9 @@ function createPatchedFetcher(
                     kind: 'FETCH',
                     data: {
                       headers: Object.fromEntries(res.headers.entries()),
-                      body: bodyBuffer.toString('base64'),
+                      // The bytes as they are; the incremental cache writes base64 for the built-in caches
+                      // only (`toBuiltInCacheValue`)
+                      body: bodyBuffer,
                       status: res.status,
                       url: res.url,
                     },
@@ -658,13 +661,10 @@ function createPatchedFetcher(
                 method: init?.method || 'GET',
               })
 
-              const response = new Response(
-                Buffer.from(resData.body, 'base64'),
-                {
-                  headers: resData.headers,
-                  status: resData.status,
-                }
-              )
+              const response = new Response(readCachedFetchBody(resData.body), {
+                headers: resData.headers,
+                status: resData.status,
+              })
               Object.defineProperty(response, 'url', {
                 value: entry.value.data.url,
               })

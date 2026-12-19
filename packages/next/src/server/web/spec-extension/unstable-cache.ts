@@ -7,6 +7,7 @@ import {
   validateTags,
 } from '../../lib/patch-fetch'
 import { staticGenerationAsyncStorage } from '../../../client/components/static-generation-async-storage.external'
+import { readCachedJsonBody } from '../../lib/incremental-cache/cached-fetch-body'
 
 type Callback = (...args: any[]) => Promise<any>
 
@@ -201,7 +202,7 @@ export function unstable_cache<T extends Callback>(
             // to background revalidate it by checking if it is stale.
             const cachedResponse =
               cacheEntry.value.data.body !== undefined
-                ? JSON.parse(cacheEntry.value.data.body)
+                ? JSON.parse(readCachedJsonBody(cacheEntry.value.data.body))
                 : undefined
             if (cacheEntry.isStale) {
               // In App Router we return the stale result and revalidate in the background
@@ -309,7 +310,7 @@ export function unstable_cache<T extends Callback>(
           } else if (!cacheEntry.isStale) {
             // We have a valid cache entry and it is fresh so we return it
             return cacheEntry.value.data.body !== undefined
-              ? JSON.parse(cacheEntry.value.data.body)
+              ? JSON.parse(readCachedJsonBody(cacheEntry.value.data.body))
               : undefined
           }
         }

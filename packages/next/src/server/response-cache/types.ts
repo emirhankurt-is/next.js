@@ -25,7 +25,10 @@ export interface CachedFetchValue {
   kind: 'FETCH'
   data: {
     headers: { [k: string]: string }
-    body: string
+    // The response's bytes for a custom cache handler (`bufferValues`), base64 for the built-in caches
+    // (`toBuiltInCacheValue`); an entry written by an older Next.js holds base64 too (`readCachedFetchBody`).
+    // unstable_cache keeps its result's JSON text here
+    body: string | Buffer
     url: string
     status?: number
   }

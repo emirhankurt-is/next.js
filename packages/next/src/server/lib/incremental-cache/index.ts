@@ -21,6 +21,7 @@ import {
 } from '../../../lib/constants'
 import { toRoute } from '../to-route'
 import { SharedRevalidateTimings } from './shared-revalidate-timings'
+import { toBuiltInCacheValue } from './cached-fetch-body'
 
 export interface CacheHandlerContext {
   fs?: CacheFs
@@ -42,6 +43,9 @@ export interface CacheHandlerValue {
   age?: number
   cacheState?: string
   value: IncrementalCacheValue | null
+  // How long the entry lasts, as its writer set it: an instance that has not drawn the route itself reads it
+  // from here, rather than as stale after a second
+  revalidate?: Revalidate
 }
 
 export class CacheHandler {
@@ -432,6 +436,8 @@ export class IncrementalCache implements IncrementalCacheType {
       revalidate?: number | false
       fetchUrl?: string
       fetchIdx?: number
+      // A custom cache handler may hand a fetch's body back as its bytes (`readCachedFetchBody`)
+      bufferValues?: boolean
       tags?: string[]
       softTags?: string[]
     } = {}
@@ -467,7 +473,10 @@ export class IncrementalCache implements IncrementalCacheType {
     let entry: IncrementalCacheEntry | null = null
     let revalidate = ctx.revalidate
 
-    const cacheData = await this.cacheHandler?.get(cacheKey, ctx)
+    const cacheData = await this.cacheHandler?.get(cacheKey, {
+      ...ctx,
+      bufferValues: this.hasCustomCacheHandler,
+    })
 
     if (cacheData?.value?.kind === 'FETCH') {
       const combinedTags = [...(ctx.tags || []), ...(ctx.softTags || [])]
@@ -497,7 +506,18 @@ export class IncrementalCache implements IncrementalCacheType {
       }
     }
 
-    const curRevalidate = this.revalidateTimings.get(toRoute(cacheKey))
+    // An instance that has not drawn the route itself (another instance wrote the entry, or this one restarted)
+    // knows nothing of it but the prerender manifest, and reads every such entry as stale after a second: it serves it
+    // without a Cache-Control and draws the page again. The entry says how long it lasts (`CacheHandlerValue.revalidate`),
+    // as the drawing that wrote it set it; it wins over the period this instance remembers of the route, which another
+    // drawing may have changed since (a missing record's 404 lasts a minute, the record's page an hour)
+    const route = toRoute(cacheKey)
+    const entryRevalidate = cacheData?.revalidate
+    if (typeof entryRevalidate !== 'undefined') {
+      this.revalidateTimings.set(route, entryRevalidate)
+    }
+
+    const curRevalidate = this.revalidateTimings.get(route)
 
     let isStale: boolean | -1 | undefined
     let revalidateAfter: Revalidate
@@ -555,6 +575,8 @@ export class IncrementalCache implements IncrementalCacheType {
       fetchCache?: boolean
       fetchUrl?: string
       fetchIdx?: number
+      // A custom cache handler is handed a fetch's body as its bytes (`toBuiltInCacheValue` for the others)
+      bufferValues?: boolean
       tags?: string[]
     }
   ) {
@@ -566,30 +588,36 @@ export class IncrementalCache implements IncrementalCacheType {
       const invokeIpcMethod = require('../server-ipc/request-utils')
         .invokeIpcMethod as typeof import('../server-ipc/request-utils').invokeIpcMethod
 
+      // The IPC sends JSON, which keeps base64 and would turn bytes into an array of numbers
       return invokeIpcMethod({
         method: 'set',
         ipcPort: process.env.__NEXT_INCREMENTAL_CACHE_IPC_PORT,
         ipcKey: process.env.__NEXT_INCREMENTAL_CACHE_IPC_KEY,
-        args: [...arguments],
+        args: [pathname, toBuiltInCacheValue(data), ctx],
       })
     }
 
     if (this.disableForTestmode || (this.dev && !ctx.fetchCache)) return
+
+    // A custom cache handler takes a fetch's body as its bytes, and is told so (`bufferValues`); the built-in
+    // caches keep base64 as before. Only they have the 2MB limit, measured on what they keep: a custom handler's
+    // value is no longer serialised on every set just to be measured
+    const builtInCache = !this.hasCustomCacheHandler
+    if (builtInCache) {
+      data = toBuiltInCacheValue(data)
+    }
+
     // FetchCache has upper limit of 2MB per-entry currently
-    const itemSize = JSON.stringify(data).length
-    if (
-      ctx.fetchCache &&
-      // we don't show this error/warning when a custom cache handler is being used
-      // as it might not have this limit
-      !this.hasCustomCacheHandler &&
-      itemSize > 2 * 1024 * 1024
-    ) {
-      if (this.dev) {
-        throw new Error(
-          `Failed to set Next.js data cache, items over 2MB can not be cached (${itemSize} bytes)`
-        )
+    if (ctx.fetchCache && builtInCache) {
+      const itemSize = JSON.stringify(data).length
+      if (itemSize > 2 * 1024 * 1024) {
+        if (this.dev) {
+          throw new Error(
+            `Failed to set Next.js data cache, items over 2MB can not be cached (${itemSize} bytes)`
+          )
+        }
+        return
       }
-      return
     }
 
     pathname = this._getPathname(pathname, ctx.fetchCache)
@@ -601,7 +629,10 @@ export class IncrementalCache implements IncrementalCacheType {
         this.revalidateTimings.set(pathname, ctx.revalidate)
       }
 
-      await this.cacheHandler?.set(pathname, data, ctx)
+      await this.cacheHandler?.set(pathname, data, {
+        ...ctx,
+        bufferValues: this.hasCustomCacheHandler,
+      })
     } catch (error) {
       console.warn('Failed to update prerender cache for', pathname, error)
     }
