@@ -291,6 +291,7 @@ export const configSchema: zod.ZodType<NextConfig> = z.lazy(() =>
         fallbackNodePolyfills: z.literal(false).optional(),
         fetchCacheKeyPrefix: z.string().optional(),
         swrDelta: z.number().optional(),
+        cacheControlNoTransform: z.boolean().optional(),
         forceSwcTransforms: z.boolean().optional(),
         fullySpecified: z.boolean().optional(),
         gzipSize: z.boolean().optional(),

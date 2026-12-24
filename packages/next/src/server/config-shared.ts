@@ -213,6 +213,13 @@ export interface ExperimentalConfig {
    * period (in seconds) where the server allow to serve stale cache
    */
   swrDelta?: SwrDelta
+  /**
+   * Ends the `Cache-Control` Next.js writes on a page with `no-transform`: a
+   * proxy or CDN that respects it passes the body on as this server compressed
+   * it, with its `Content-Length` and its strong `ETag`. A `Cache-Control`
+   * of your own (`headers()`, a route handler) stays as it is.
+   */
+  cacheControlNoTransform?: boolean
   middlewarePrefetch?: 'strict' | 'flexible'
   manualClientBasePath?: boolean
   /**
@@ -923,6 +930,7 @@ export const defaultConfig: NextConfig = {
     middlewarePrefetch: 'flexible',
     optimisticClientCache: true,
     swrDelta: undefined,
+    cacheControlNoTransform: false,
     manualClientBasePath: false,
     cpus: Math.max(
       1,

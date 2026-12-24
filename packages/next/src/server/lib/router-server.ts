@@ -43,6 +43,7 @@ import { detectDomainLocale } from '../../shared/lib/i18n/detect-domain-locale'
 import { normalizedAssetPrefix } from '../../shared/lib/normalized-asset-prefix'
 import { filterInternalHeaders } from './server-ipc/utils'
 import { blockCrossSite } from './router-utils/block-cross-site'
+import { addNoTransform } from './no-transform'
 
 const debug = setupDebug('next:router-server:main')
 const isNextFont = (pathname: string | null) =>
@@ -205,6 +206,11 @@ export async function initialize(opts: {
         res.end(redirect)
         return
       }
+    }
+
+    if (config.experimental.cacheControlNoTransform) {
+      // before the compression, which skips a response that says it already
+      addNoTransform(res)
     }
 
     if (compress) {
