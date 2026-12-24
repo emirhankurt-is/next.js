@@ -134,6 +134,39 @@ function getInt(x: unknown): number | undefined {
   return NaN
 }
 
+// A `sizes` that says how many pixels wide the image is at most: every length
+// is in px, whatever its media condition, or the last one is a min() that
+// starts with one (`(min-width: 768px) 64px, 36px`, `min(320px, 50vw)`)
+const pixelSizesRe =
+  /^(?:[^,]*\)\s*\d*\.?\d+px\s*,)*\s*(?:\d*\.?\d+px|min\(\s*\d*\.?\d+px\s*,.*\))\s*$/i
+
+/**
+ * Leaves out of the srcset the widths no browser picks for such a `sizes`. It
+ * keeps those from the first that covers the smallest box up to the first that
+ * covers the largest one at 2x (the density cap of a fixed width, below). The
+ * box of every media condition is between the two, so none has to be read. Any
+ * other `sizes` keeps every width.
+ */
+function trimPixelSizesWidths(widths: number[], sizes: string): number[] {
+  if (!pixelSizesRe.test(sizes)) {
+    return widths
+  }
+
+  const pixelLengthRe = /(?:^|[,)])\s*(min\(\s*)?(\d*\.?\d+)px(?=\s*(?:,|$))/gi
+  let smallest = Infinity
+  let largest = 0
+  for (let match; (match = pixelLengthRe.exec(sizes)); match) {
+    const length = parseFloat(match[2])
+    smallest = Math.min(smallest, match[1] ? 0 : length)
+    largest = Math.max(largest, length * 2)
+  }
+
+  return widths.filter(
+    (w, i) =>
+      (w >= smallest || i === widths.length - 1) && !(widths[i - 1] >= largest)
+  )
+}
+
 function getWidths(
   { deviceSizes, allSizes }: ImageConfig,
   width: number | undefined,
@@ -146,14 +179,12 @@ function getWidths(
     for (let match; (match = viewportWidthRe.exec(sizes)); match) {
       percentSizes.push(parseInt(match[2]))
     }
+    let widths = allSizes
     if (percentSizes.length) {
       const smallestRatio = Math.min(...percentSizes) * 0.01
-      return {
-        widths: allSizes.filter((s) => s >= deviceSizes[0] * smallestRatio),
-        kind: 'w',
-      }
+      widths = allSizes.filter((s) => s >= deviceSizes[0] * smallestRatio)
     }
-    return { widths: allSizes, kind: 'w' }
+    return { widths: trimPixelSizesWidths(widths, sizes), kind: 'w' }
   }
   if (typeof width !== 'number') {
     return { widths: deviceSizes, kind: 'w' }
