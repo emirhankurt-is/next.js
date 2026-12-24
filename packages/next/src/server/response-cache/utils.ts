@@ -1,6 +1,16 @@
-import type { IncrementalCacheItem, ResponseCacheEntry } from './types'
+import type {
+  IncrementalCacheItem,
+  IncrementalCacheValue,
+  ResponseCacheEntry,
+  ResponseCacheValue,
+} from './types'
 
 import RenderResult from '../render-result'
+
+type IncrementalCachedPageValue = Extract<
+  IncrementalCacheValue,
+  { kind: 'PAGE' }
+>
 
 export async function fromResponseCacheEntry(
   cacheEntry: ResponseCacheEntry
@@ -21,6 +31,37 @@ export async function fromResponseCacheEntry(
   }
 }
 
+/**
+ * A page the cache kept encoded (`encodedBodies`): its HTML is sent as those
+ * bytes, and its text and RSC payload are only read from the cache's value if
+ * a request needs them (one that does not accept the encoding).
+ */
+function toEncodedPageValue(
+  value: IncrementalCachedPageValue
+): ResponseCacheValue {
+  const { encodedBodies } = value
+  const encodedHtml = encodedBodies?.html
+  const pageValue = {
+    kind: 'PAGE' as const,
+    html: encodedHtml
+      ? RenderResult.fromEncoded(encodedHtml, () => value.html)
+      : RenderResult.fromStatic(value.html),
+    postponed: value.postponed,
+    headers: value.headers,
+    status: value.status,
+    encodedBodies,
+    pageData: undefined as unknown as Object,
+  }
+
+  // Read when a request asks for it, never on the way to sending the bytes
+  Object.defineProperty(pageValue, 'pageData', {
+    enumerable: true,
+    get: () => value.pageData,
+  })
+
+  return pageValue
+}
+
 export async function toResponseCacheEntry(
   response: IncrementalCacheItem
 ): Promise<ResponseCacheEntry | null> {
@@ -30,6 +71,15 @@ export async function toResponseCacheEntry(
     throw new Error(
       'Invariant: unexpected cachedResponse of kind fetch in response cache'
     )
+  }
+
+  if (response.value?.kind === 'PAGE' && response.value.encodedBodies) {
+    return {
+      isMiss: response.isMiss,
+      isStale: response.isStale,
+      revalidate: response.revalidate,
+      value: toEncodedPageValue(response.value),
+    }
   }
 
   return {

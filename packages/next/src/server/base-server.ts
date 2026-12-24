@@ -2855,6 +2855,20 @@ export default abstract class Server<ServerOptions extends Options = Options> {
       // generate both HTML and payloads in the same request so continue to just
       // return the generated payload
       if (isRSCRequest && !isPreviewMode) {
+        // The static flight data the cache kept encoded: sent as those bytes,
+        // its text read only for a request that does not accept them
+        const encodedPageData = cachedData.encodedBodies?.pageData
+        if (encodedPageData && !cachedData.postponed) {
+          return {
+            type: 'rsc',
+            body: RenderResult.fromEncoded(
+              encodedPageData,
+              () => cachedData.pageData as string
+            ),
+            revalidate: cacheEntry.revalidate,
+          }
+        }
+
         // If this is a dynamic RSC request, then stream the response.
         if (typeof cachedData.pageData !== 'string') {
           if (cachedData.postponed) {

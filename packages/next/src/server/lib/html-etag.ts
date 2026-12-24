@@ -1,4 +1,5 @@
 import { createHash } from 'crypto'
+import { generateETag } from './etag'
 
 const SCRIPT_OPEN = '<script'
 const SCRIPT_CLOSE = '</script>'
@@ -78,4 +79,26 @@ export function generateHtmlETag(html: string): string {
   }
 
   return `"${hash.digest('base64url')}${html.length.toString(36)}"`
+}
+
+/**
+ * A payload's ETag, with the RSC lines or the HTML's flight scripts read
+ * sorted. The order of RSC chunks can differ from one render to the next even
+ * when their content does not, and an ETag that changed with it would never
+ * let a cache keep a response. A cache handler that keeps a page encoded
+ * computes its ETags with it once, when it writes the page (`EncodedBody`).
+ */
+export function generatePayloadETag(
+  payload: string,
+  type: 'html' | 'json' | 'rsc'
+) {
+  if (type === 'rsc') {
+    return generateETag(payload.split('\n').sort().join('\n'))
+  }
+
+  if (type === 'html' && payload.includes('__next_f')) {
+    return generateHtmlETag(payload)
+  }
+
+  return generateETag(payload)
 }

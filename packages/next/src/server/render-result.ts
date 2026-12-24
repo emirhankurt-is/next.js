@@ -1,6 +1,7 @@
 import type { OutgoingHttpHeaders, ServerResponse } from 'http'
 import type { Revalidate } from './lib/revalidate'
 import type { FetchMetrics } from './base-http'
+import type { EncodedBody } from './response-cache/types'
 
 import {
   chainStreams,
@@ -93,6 +94,32 @@ export default class RenderResult<
     return new RenderResult<StaticRenderResultMetadata>(value, { metadata: {} })
   }
 
+  /**
+   * Creates a static response a cache kept encoded: its bytes are sent as they
+   * are to a request that accepts their encoding (`sendRenderResult`), and its
+   * text is decoded only when it is read, for any other request.
+   *
+   * @param encodedBody the encoded bytes and the ETag of their text
+   * @param decode reads the text, the first time it is needed
+   */
+  public static fromEncoded(encodedBody: EncodedBody, decode: () => string) {
+    const result = new RenderResult<StaticRenderResultMetadata>('', {
+      metadata: {},
+    })
+    result.encodedBody = encodedBody
+    result.decode = decode
+    return result
+  }
+
+  /**
+   * The bytes a cache kept this response as, already encoded, when it was
+   * created from them (`fromEncoded`).
+   */
+  public encodedBody: EncodedBody | undefined
+
+  /** Reads the text of an encoded response, the first time it is read. */
+  private decode: (() => string) | undefined
+
   private readonly waitUntil?: Promise<unknown>
 
   constructor(
@@ -107,6 +134,17 @@ export default class RenderResult<
 
   public assignMetadata(metadata: Metadata) {
     Object.assign(this.metadata, metadata)
+  }
+
+  /** Decodes an encoded response's text once, where it is first read. */
+  private readDecodedResponse() {
+    const { decode } = this
+    if (!decode) {
+      return
+    }
+
+    this.decode = undefined
+    this.response = decode()
   }
 
   /**
@@ -135,6 +173,8 @@ export default class RenderResult<
   public toUnchunkedString(stream?: false): string
   public toUnchunkedString(stream: true): Promise<string>
   public toUnchunkedString(stream = false): Promise<string> | string {
+    this.readDecodedResponse()
+
     if (this.response === null) {
       throw new Error('Invariant: null responses cannot be unchunked')
     }
@@ -157,6 +197,8 @@ export default class RenderResult<
    * string.
    */
   private get readable(): ReadableStream<Uint8Array> {
+    this.readDecodedResponse()
+
     if (this.response === null) {
       throw new Error('Invariant: null responses cannot be streamed')
     }
@@ -181,6 +223,10 @@ export default class RenderResult<
    * @param readable The new stream to chain
    */
   public chain(readable: ReadableStream<Uint8Array>) {
+    this.readDecodedResponse()
+    // The response is no longer the bytes the cache kept
+    this.encodedBody = undefined
+
     if (this.response === null) {
       throw new Error('Invariant: response is null. This is a bug in Next.js')
     }

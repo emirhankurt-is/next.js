@@ -438,6 +438,8 @@ export class IncrementalCache implements IncrementalCacheType {
       fetchIdx?: number
       // A custom cache handler may hand a fetch's body back as its bytes (`readCachedFetchBody`)
       bufferValues?: boolean
+      // A custom cache handler may hand a page back encoded (`encodedBodies`), its text read lazily
+      encodedPages?: boolean
       tags?: string[]
       softTags?: string[]
     } = {}
@@ -476,6 +478,7 @@ export class IncrementalCache implements IncrementalCacheType {
     const cacheData = await this.cacheHandler?.get(cacheKey, {
       ...ctx,
       bufferValues: this.hasCustomCacheHandler,
+      encodedPages: this.hasCustomCacheHandler,
     })
 
     if (cacheData?.value?.kind === 'FETCH') {
@@ -577,6 +580,8 @@ export class IncrementalCache implements IncrementalCacheType {
       fetchIdx?: number
       // A custom cache handler is handed a fetch's body as its bytes (`toBuiltInCacheValue` for the others)
       bufferValues?: boolean
+      // A custom cache handler may keep a page encoded, and hand it back so (`encodedBodies`)
+      encodedPages?: boolean
       tags?: string[]
     }
   ) {
@@ -632,6 +637,7 @@ export class IncrementalCache implements IncrementalCacheType {
       await this.cacheHandler?.set(pathname, data, {
         ...ctx,
         bufferValues: this.hasCustomCacheHandler,
+        encodedPages: this.hasCustomCacheHandler,
       })
     } catch (error) {
       console.warn('Failed to update prerender cache for', pathname, error)

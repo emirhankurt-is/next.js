@@ -43,6 +43,28 @@ export interface CachedRedirectValue {
   props: Object
 }
 
+/**
+ * A response body as a cache keeps it, already encoded: the bytes to send as
+ * they are when the request accepts `encoding`, and the ETag of the body they
+ * encode.
+ */
+export interface EncodedBody {
+  encoding: 'br'
+  body: Buffer
+  etag: string
+}
+
+/**
+ * A page's HTML and RSC payload as a custom cache handler keeps them encoded,
+ * when it is told it may (`encodedPages` in the context of `get` and `set`).
+ * A page served from the cache is then sent as these bytes: no text is decoded,
+ * hashed or compressed again for a request that accepts their encoding.
+ */
+export interface EncodedPageBodies {
+  html?: EncodedBody
+  pageData?: EncodedBody
+}
+
 interface CachedPageValue {
   kind: 'PAGE'
   // this needs to be a RenderResult so since renderResponse
@@ -52,6 +74,7 @@ interface CachedPageValue {
   pageData: Object
   status: number | undefined
   headers: OutgoingHttpHeaders | undefined
+  encodedBodies?: EncodedPageBodies
 }
 
 export interface CachedRouteValue {
@@ -81,6 +104,9 @@ interface IncrementalCachedPageValue {
   postponed: string | undefined
   headers: OutgoingHttpHeaders | undefined
   status: number | undefined
+  // With them, `html` and `pageData` may be read lazily: a page sent as its
+  // encoded bytes never reads them
+  encodedBodies?: EncodedPageBodies
 }
 
 export type IncrementalCacheEntry = {
